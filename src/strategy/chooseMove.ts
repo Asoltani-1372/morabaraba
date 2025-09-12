@@ -3,202 +3,275 @@ import type { Cell, ParsedBoard } from "../types.js";
 
 const BOARD = PRESETS.morabaraba24;
 
-const CORNERS: Cell[] = ['A1','G1','A7','G7'];
+/* ---------- modes ---------- */
+export type GameMode = "normal" | "mirror";
 
-const NEIGHBOR_CORNERS: Record<Cell, Cell[]> = {
-  A1: ['G1','A7'],
-  G1: ['A1','G7'],
-  A7: ['A1','G7'],
-  G7: ['G1','A7'],
-};
+/** 180°-rotation “opposite” cell map for Morabaraba 24 */
 
-const BETWEEN: Record<string, Cell> = {
-  'A1-G1': 'D1', 'A1-A7': 'A4', 'G1-G7': 'G4', 'A7-G7': 'D7'
-};
 
-function betweenOf(c1: Cell, c2: Cell): Cell | null {
-  const [a, b] = [c1, c2].sort();
-  return (BETWEEN as Record<string, Cell>)[`${a}-${b}`] ?? null;
-}
+/* ---------- board sets ---------- */
+const INNER_CORNERS: Cell[] = ["C3","C5","E3","E5"]; // prefer C3/C5
+const INNER_EDGES:   Cell[] = ["D3","D5","C4","E4"];
+const INNER_SQUARE:  Cell[] = [...INNER_CORNERS, ...INNER_EDGES];
 
-const PIVOT_BY_MIDDLE: Record<Cell, Cell[]> = {
-  A4: ['B2','B6'],
-  D1: ['B2','F2'],
-  G4: ['F2','F6'],
-  D7: ['B6','F6'],
-};
-
-const DEGREE: Record<Cell, number> =
-  Object.fromEntries(BOARD.cells.map(c => [c, (BOARD.neighbors?.[c]?.length ?? 0)])) as Record<Cell, number>;
-
-const LINES_FOR: Record<Cell, number[]> = (() => {
-  const map: Record<Cell, number[]> = {} as any;
-  for (const c of BOARD.cells) map[c] = [];
-  BOARD.winLines.forEach((line, idx) => line.forEach(c => map[c].push(idx)));
-  return map;
-})();
-
-function scoreCandidate(cell: Cell): number {
-  let s = 0;
-  s += (LINES_FOR[cell].length - 1) * 10;
-  s += (DEGREE[cell] || 0) * 3;
-  return s;
-}
-
-function immediateWinningMoves(occupied: Map<Cell,'Y'|'O'>, who: 'Y'|'O'): Cell[] {
-  const wins: Cell[] = [];
-  for (const line of BOARD.winLines) {
-    let y = 0, o = 0, e = 0; let emptyCell: Cell | null = null;
-    for (const c of line) {
-      const m = occupied.get(c as Cell);
-      if (m === 'Y') y++;
-      else if (m === 'O') o++;
-      else { e++; emptyCell = c as Cell; }
-    }
-    if (who === 'Y' && y === 2 && o === 0 && e === 1 && emptyCell) wins.push(emptyCell);
-    if (who === 'O' && o === 2 && y === 0 && e === 1 && emptyCell) wins.push(emptyCell);
-  }
-  return wins;
-}
-
-function withMove(occupied: Map<Cell,'Y'|'O'>, cell: Cell, mark: 'Y'|'O'): Map<Cell,'Y'|'O'> {
+/* ---------- helpers ---------- */
+function withMove(
+  occupied: Map<Cell, "Y" | "O">,
+  cell: Cell,
+  mark: "Y" | "O"
+): Map<Cell, "Y" | "O"> {
   const next = new Map(occupied);
   next.set(cell, mark);
   return next;
 }
 
-function minRiskAfter(occupied: Map<Cell,'Y'|'O'>, empties: Cell[]): number {
-  let min = Infinity;
-  for (const c of empties) {
-    const risk = immediateWinningMoves(withMove(occupied, c, 'Y'), 'O').length;
-    if (risk < min) min = risk;
-  }
-  return min === Infinity ? 0 : min;
-}
-
-function extendOwnLine(occupied: Map<Cell,'Y'|'O'>, empties: Cell[]): Cell | null {
-  let best: Cell | null = null; let bestScore = -Infinity;
+function countMills(occ: Map<Cell, "Y" | "O">, who: "Y" | "O"): number {
+  let n = 0;
   for (const line of BOARD.winLines) {
-    let y=0,o=0,e=0; for (const c of line) { const m = occupied.get(c); if (m==='Y') y++; else if (m==='O') o++; else e++; }
-    if (y === 1 && o === 0 && e === 2) {
-      for (const c of line) {
-        if (!empties.includes(c)) continue;
-        let score = 50;
-        score += 30;
-        score += (LINES_FOR[c].length - 1) * 10;
-        score += (DEGREE[c] || 0) * 3;
-        if (score > bestScore) { bestScore = score; best = c; }
-      }
-    }
+    if (line.every((c) => occ.get(c as Cell) === who)) n++;
   }
-  return best;
+  return n;
 }
 
-/* Opening book */
-function openingBookMove(parsed: ParsedBoard): Cell | null {
-  const { occupied, empties } = parsed;
-  const Ys: Cell[] = []; const Os: Cell[] = [];
-  for (const [cell, mark] of occupied.entries()) {
-    if (mark === 'Y') Ys.push(cell as Cell);
-    else Os.push(cell as Cell);
-  }
-
-  if (Ys.length === 0 && Os.length === 0) {
-    const first = CORNERS.find(c => empties.includes(c));
-    if (first) return first;
-  }
-
-  if (Ys.length === 1 && CORNERS.includes(Ys[0])) {
-    const c0 = Ys[0];
-    const candidates = NEIGHBOR_CORNERS[c0]
-      .filter(c => empties.includes(c))
-      .filter(c => {
-        const mid = betweenOf(c0, c);
-        return !mid || !Os.includes(mid);
-      });
-
-    if (candidates.length) {
-      let best: Cell | null = null; let bestScore = -Infinity;
-      for (const c of candidates) {
-        const next = withMove(occupied, c, 'Y');
-        const risk = immediateWinningMoves(next, 'O').length;
-        if (risk > 0) continue;
-        const threats = immediateWinningMoves(next, 'Y').length;
-        const score = threats * 100 + scoreCandidate(c);
-        if (score > bestScore) { bestScore = score; best = c; }
-      }
-      if (best) return best;
+function countThreats(occ: Map<Cell, "Y" | "O">, who: "Y" | "O"): number {
+  let n = 0;
+  for (const line of BOARD.winLines) {
+    let y = 0, o = 0, e = 0;
+    for (const c of line) {
+      const m = occ.get(c as Cell);
+      if (m === "Y") y++; else if (m === "O") o++; else e++;
     }
+    if (who === "Y" && y === 2 && o === 0 && e === 1) n++;
+    if (who === "O" && o === 2 && y === 0 && e === 1) n++;
   }
-
-  const PAIRS: [Cell, Cell][] = [['A1','A7'], ['A1','G1'], ['G1','G7'], ['A7','G7']];
-  for (const [c1, c2] of PAIRS) {
-    if (occupied.get(c1) === 'Y' && occupied.get(c2) === 'Y') {
-      const mid = betweenOf(c1, c2);
-      if (mid && occupied.get(mid) === 'O') {
-        const pivots = (PIVOT_BY_MIDDLE[mid] || []).filter(p => empties.includes(p));
-        if (pivots.length) {
-          const globalMin = minRiskAfter(occupied, empties);
-          let best: Cell | null = null; let bestTh = -1; let bestTie = -Infinity;
-          for (const p of pivots) {
-            const next = withMove(occupied, p, 'Y');
-            const risk = immediateWinningMoves(next, 'O').length;
-            if (risk !== globalMin) continue;
-            const th = immediateWinningMoves(next, 'Y').length;
-            const tie = scoreCandidate(p);
-            if (th > bestTh || (th === bestTh && tie > bestTie)) { best = p; bestTh = th; bestTie = tie; }
-          }
-          if (best) return best;
-        }
-      }
-    }
-  }
-
-  return null;
+  return n;
 }
 
-export function chooseMove(parsed: ParsedBoard): Cell | null {
+function immediateWinners(occ: Map<Cell,"Y"|"O">, who: "Y"|"O"): Cell[] {
+  const wins: Cell[] = [];
+  for (const line of BOARD.winLines) {
+    let y = 0, o = 0; let empty: Cell | null = null;
+    for (const c of line) {
+      const m = occ.get(c as Cell);
+      if (m === "Y") y++; else if (m === "O") o++; else empty = c as Cell;
+    }
+    if (who === "Y" && y === 2 && o === 0 && empty) wins.push(empty);
+    if (who === "O" && o === 2 && y === 0 && empty) wins.push(empty);
+  }
+  return wins;
+}
+
+function mobility(cell: Cell): number {
+  return BOARD.neighbors?.[cell]?.length ?? 0;
+}
+function linesThrough(cell: Cell): number {
+  let k = 0; for (const line of BOARD.winLines) if (line.includes(cell)) k++;
+  return k;
+}
+const isInnerCorner = (c: Cell) => INNER_CORNERS.includes(c);
+const isInnerEdge   = (c: Cell) => INNER_EDGES.includes(c);
+
+/* ---------- evaluation (1-ply) ---------- */
+const A = 120; // mill difference
+const A2 = 60; // immediate new mills this turn
+const B = 12;  // threat pressure
+const C = 4;   // future open-line potential
+const D = 2;   // mobility tie-breaker
+const E = 3;   // multi-line reuse
+const S = 10;  // safety vs giving opp immediate wins
+const LAMBDA = 0.8;
+
+function newlyCompletedMills(
+  before: Map<Cell,"Y"|"O">,
+  after: Map<Cell,"Y"|"O">,
+  who: "Y"|"O"
+): number {
+  return countMills(after, who) - countMills(before, who);
+}
+
+function openLinePotential(occ: Map<Cell,"Y"|"O">, who: "Y"|"O"): number {
+  let n = 0;
+  outer: for (const line of BOARD.winLines) {
+    for (const c of line) {
+      const m = occ.get(c as Cell);
+      if (who === "Y" ? m === "O" : m === "Y") continue outer;
+    }
+    n++;
+  }
+  return n;
+}
+
+function evalForYAfterPlacing(
+  before: Map<Cell,"Y"|"O">,
+  after: Map<Cell,"Y"|"O">,
+  played: Cell
+): number {
+  const millsY = countMills(after,"Y"), millsO = countMills(after,"O");
+  const newY = newlyCompletedMills(before, after, "Y");
+  const thrY = countThreats(after,"Y"), thrO = countThreats(after,"O");
+  const potY = openLinePotential(after,"Y"), potO = openLinePotential(after,"O");
+  const oppImmediate = countThreats(after,"O");
+  return (
+    A * (millsY - millsO) +
+    A2 * newY +
+    B * (thrY - thrO) +
+    C * (potY - potO) +
+    D * mobility(played) +
+    E * linesThrough(played) -
+    S * oppImmediate
+  );
+}
+
+function evalForOAfterPlacing(
+  before: Map<Cell,"Y"|"O">,
+  after: Map<Cell,"Y"|"O">,
+  played: Cell
+): number {
+  const millsO = countMills(after,"O"), millsY = countMills(after,"Y");
+  const newO = newlyCompletedMills(before, after, "O");
+  const thrO = countThreats(after,"O"), thrY = countThreats(after,"Y");
+  const potO = openLinePotential(after,"O"), potY = openLinePotential(after,"Y");
+  const yImmediate = countThreats(after,"Y");
+  return (
+    A * (millsO - millsY) +
+    A2 * newO +
+    B * (thrO - thrY) +
+    C * (potO - potY) +
+    D * mobility(played) +
+    E * linesThrough(played) -
+    S * yImmediate
+  );
+}
+
+/* ---------- smart Win-vs-Block ---------- */
+/**
+ * If both sides have an immediate win:
+ * - prefer OUR win if it leaves >= follow-up opportunities than blocking would
+ * - otherwise block (block the move that covers the most opponent immediate wins)
+ */
+function decideWinOrBlock(
+  occupied: Map<Cell,"Y"|"O">,
+  ourWins: Cell[],
+  oppWins: Cell[]
+): Cell | null {
+  if (!ourWins.length && !oppWins.length) return null;
+  if (ourWins.length && !oppWins.length) return ourWins[0]; // trivial
+  if (!ourWins.length && oppWins.length) return oppWins[0]; // block
+
+  // both have wins → evaluate
+  // 1) best our win by follow-up threats
+  let bestOur: Cell | null = null;
+  let bestTh = -1, bestTie = -Infinity;
+  for (const m of ourWins) {
+    const after = withMove(occupied, m, "Y");
+    const th = countThreats(after, "Y"); // how many new YY. after we win
+    const tie = (isInnerCorner(m) ? 1000 : isInnerEdge(m) ? 500 : 0) + mobility(m) + linesThrough(m);
+    if (th > bestTh || (th === bestTh && tie > bestTie)) {
+      bestOur = m; bestTh = th; bestTie = tie;
+    }
+  }
+
+  // 2) best block: which block cell eliminates the most opponent wins?
+  let bestBlock: Cell | null = null;
+  let coveredMax = -1, blockTie = -Infinity;
+  for (const b of oppWins) {
+    const sim = withMove(occupied, b, "Y"); // we occupy the opp's winning empty
+    // recompute how many wins remain for opponent after this block
+    const remain = immediateWinners(sim, "O").length;
+    const covered = oppWins.length - remain;
+    const tie = (isInnerCorner(b) ? 1000 : isInnerEdge(b) ? 500 : 0) + mobility(b) + linesThrough(b);
+    if (covered > coveredMax || (covered === coveredMax && tie > blockTie)) {
+      bestBlock = b; coveredMax = covered; blockTie = tie;
+    }
+  }
+
+  // Rule: if our win creates decent follow-up (>= opponent's after we block), take it; else block.
+  if (bestOur && bestBlock) {
+    const thAfterBlock = countThreats(withMove(occupied, bestBlock, "Y"), "O");
+    if (bestTh >= thAfterBlock) return bestOur; // extend initiative
+    return bestBlock;                             // deny their better chain
+  }
+
+  return bestOur ?? bestBlock ?? null;
+}
+
+/* ---------- main chooser ---------- */
+export function chooseMove(
+  parsed: ParsedBoard,
+): Cell | null {
   const { occupied, empties } = parsed;
   if (!empties || empties.length === 0) return null;
 
-  const youWin = immediateWinningMoves(occupied, 'Y');
-  if (youWin.length) return youWin[0];
 
-  const oppWin = immediateWinningMoves(occupied, 'O');
-  if (oppWin.length) return oppWin[0];
 
-  const book = openingBookMove(parsed);
-  if (book) {
-    const risk = immediateWinningMoves(withMove(occupied, book, 'Y'), 'O').length;
-    if (risk === 0) return book;
-  }
-
-  let minRisk = Infinity;
-  const riskByMove = new Map<Cell, number>();
-  for (const c of empties) {
-    const risk = immediateWinningMoves(withMove(occupied, c, 'Y'), 'O').length;
-    riskByMove.set(c, risk);
-    if (risk < minRisk) minRisk = risk;
-  }
-
+  /* C) Immediate win/block with smarter tie-break when both exist */
   {
-    let best: Cell | null = null, bestTh = -1, bestTie = -Infinity;
+    const ourWins = immediateWinners(occupied, "Y");
+    const oppWins = immediateWinners(occupied, "O");
+    const choice = decideWinOrBlock(occupied, ourWins, oppWins);
+    if (choice) return choice;
+  }
+
+  /* D) Threat-first among safest moves (favor inner corners, then edges) */
+  {
+    let minRisk = Infinity;
+    const riskMap = new Map<Cell, number>();
     for (const c of empties) {
-      if (riskByMove.get(c)!== minRisk) continue;
-      const th = immediateWinningMoves(withMove(occupied, c, 'Y'), 'Y').length;
-      const tie = scoreCandidate(c);
-      if (th > bestTh || (th === bestTh && tie > bestTie)) { best = c; bestTh = th; bestTie = tie; }
+      const r = countThreats(withMove(occupied, c, "Y"), "O");
+      riskMap.set(c, r);
+      if (r < minRisk) minRisk = r;
+    }
+
+    let best: Cell | null = null;
+    let bestTh = -1, bestTie = -Infinity;
+
+    for (const c of empties) {
+      if (riskMap.get(c)! !== minRisk) continue;
+      const th = countThreats(withMove(occupied, c, "Y"), "Y");
+      const tier =
+        isInnerCorner(c) ? 2000 :
+        isInnerEdge(c)   ? 1000 : 0;
+      const tie = tier + mobility(c) * 2 + linesThrough(c);
+      if (th > bestTh || (th === bestTh && tie > bestTie)) {
+        best = c; bestTh = th; bestTie = tie;
+      }
     }
     if (best) return best;
   }
 
-  const extend = extendOwnLine(occupied, empties);
-  if (extend) return extend;
+  /* E) 1-ply minimax mill-accumulation fallback */
+  {
+    let best: Cell | null = null;
+    let bestScore = -Infinity;
 
-  let best: Cell | null = null, bestDeg = -1;
-  for (const c of empties) {
-    const d = DEGREE[c] || 0;
-    if (d > bestDeg) { bestDeg = d; best = c; }
+    for (const c of empties) {
+      const afterUs = withMove(occupied, c, "Y");
+      const ourEval = evalForYAfterPlacing(occupied, afterUs, c);
+
+      let oppBest = -Infinity;
+      for (const r of empties) {
+        if (r === c) continue;
+        const afterOpp = withMove(afterUs, r, "O");
+        const e = evalForOAfterPlacing(afterUs, afterOpp, r);
+        if (e > oppBest) oppBest = e;
+      }
+      if (!isFinite(oppBest)) oppBest = 0;
+
+      const nudge = isInnerCorner(c) ? 0.001 : 0;
+      const score = ourEval - LAMBDA * oppBest + nudge;
+
+      if (score > bestScore) { bestScore = score; best = c; }
+    }
+    if (best) return best;
   }
-  return best;
+
+  /* F) Fallback: most connected node */
+  {
+    let best: Cell | null = null, bestDeg = -1;
+    for (const c of empties) {
+      const d = mobility(c);
+      if (d > bestDeg) { bestDeg = d; best = c; }
+    }
+    return best;
+  }
 }

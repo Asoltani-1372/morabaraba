@@ -20,3 +20,5 @@ export interface ParsedBoard {
   occupied: Map<Cell, 'Y' | 'O'>;
   empties: Cell[];
 }
+
+type Mark = 'Y' | 'O';

@@ -1,4 +1,4 @@
-import type { BoardPreset, PresetsMap } from "../types.js"; // if you split types
+import type { BoardPreset, Cell, PresetsMap } from "../types.js"; // if you split types
 
 export const PRESETS: PresetsMap = {
   morabaraba24: {
@@ -38,10 +38,27 @@ export const PRESETS: PresetsMap = {
   }
 };
 
+
+export const OPPOSITE_PAIRS: [Cell, Cell][] = [
+  ["A1","G7"],
+  ["B2","F6"],
+  ["C3","E5"],
+  ["A7","G1"],
+  ["B6","F2"],
+  ["C5","E3"],
+  ["D1","D7"],
+  ["D2","D6"],
+  ["D3","D5"],
+  ["A4","G4"],
+  ["B4","F4"],
+  ["C4","E4"],
+];
+
 export const DOMAIN   = process.env.GAME_DOMAIN ?? 'https://rbc.sysx.ir';
-export const GAME_ID  = process.env.GAME_ID ?? 'game-room-2';
-export const USERNAME =  'solton-bot';
+export const GAME_ID  = process.env.GAME_ID ?? 'game-room-1';
+export const USERNAME =  '23132';
 export const PASSWORD = process.env.PASSWORD ?? '123';
+export const GAME_MODE = (process.env.GAME_MODE ?? "normal").toLowerCase() as "normal" | "mirror";
 
 export  const FAST_POLL_MS = Number(process.env.FAST_POLL_MS ?? 600);
 export  const SLOW_POLL_MS = Number(process.env.SLOW_POLL_MS ?? 2500);

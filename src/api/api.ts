@@ -19,7 +19,6 @@ export async function apiLogin(): Promise<string> {
 }
 
 export async function apiBoard(token: string): Promise<Record<string, unknown> | null> {
-  console.log("keep calling")
   const res = await fetch(API.board(DOMAIN), {
     method: 'POST',
     headers: {'Content-Type':'application/json','Accept':'application/json'},
